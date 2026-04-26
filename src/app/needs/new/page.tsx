@@ -7,6 +7,8 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { ArrowLeft, MapPin, Send, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
+import { createNeed } from '@/lib/db';
+import { useAuth } from '@/hooks/useAuth';
 import { CATEGORY_CONFIG, URGENCY_CONFIG, type NeedCategory, type UrgencyLevel } from '@/types';
 
 const needSchema = z.object({
@@ -23,9 +25,13 @@ const needSchema = z.object({
 type NeedForm = z.infer<typeof needSchema>;
 
 export default function NewNeedPage() {
+  const { user } = useAuth();
   const [loading, setLoading] = useState(false);
   const [gettingLocation, setGettingLocation] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [createdNeedId, setCreatedNeedId] = useState<string | null>(null);
+  const [selectedCoordinates, setSelectedCoordinates] = useState({ lat: 12.9716, lng: 77.5946 });
 
   const {
     register,
@@ -43,10 +49,15 @@ export default function NewNeedPage() {
 
   const getLocation = () => {
     setGettingLocation(true);
+
     if ('geolocation' in navigator) {
       navigator.geolocation.getCurrentPosition(
         async (position) => {
-          // In production, reverse geocode to get address
+          setSelectedCoordinates({
+            lat: position.coords.latitude,
+            lng: position.coords.longitude,
+          });
+
           setValue('address', `Lat: ${position.coords.latitude.toFixed(4)}, Lng: ${position.coords.longitude.toFixed(4)}`);
           setGettingLocation(false);
         },
@@ -55,17 +66,42 @@ export default function NewNeedPage() {
           setGettingLocation(false);
         }
       );
+    } else {
+      setGettingLocation(false);
     }
   };
 
   const onSubmit = async (data: NeedForm) => {
     setLoading(true);
+    setSubmitError(null);
+
     try {
-      // TODO: Save to Firebase
-      console.log('New Need:', data);
+      const needId = await createNeed(
+        {
+          title: data.title,
+          description: data.description,
+          category: data.category,
+          urgency: data.urgency,
+          affectedCount: data.affectedCount,
+          location: {
+            address: data.address,
+            coordinates: selectedCoordinates,
+          },
+        },
+        user?.id ?? 'guest',
+        data.reporterName,
+        data.reporterPhone
+      );
+
+      setCreatedNeedId(needId);
       setSubmitted(true);
     } catch (error) {
       console.error('Submit error:', error);
+      setSubmitError(
+        error instanceof Error
+          ? error.message
+          : 'Could not submit your need right now. Please try again.'
+      );
     } finally {
       setLoading(false);
     }
@@ -82,6 +118,9 @@ export default function NewNeedPage() {
           <p className="text-gray-600 mb-6">
             Thank you for reporting. Volunteers will be notified and help is on the way.
           </p>
+          {createdNeedId && (
+            <p className="text-xs text-gray-500 mb-6">Reference ID: {createdNeedId}</p>
+          )}
           <div className="flex flex-col gap-3">
             <Link href="/needs/new">
               <Button variant="outline" className="w-full">Report Another Need</Button>
@@ -110,6 +149,12 @@ export default function NewNeedPage() {
       {/* Form */}
       <main className="container mx-auto px-4 py-6 max-w-lg">
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
+          {submitError && (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+              {submitError}
+            </div>
+          )}
+
           {/* Title */}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">
@@ -118,7 +163,7 @@ export default function NewNeedPage() {
             <input
               {...register('title')}
               type="text"
-              className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+              className="w-full px-4 py-3 border border-gray-300 rounded-lg text-gray-900 placeholder:text-gray-400 focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
               placeholder="e.g., Food supplies for 15 families"
             />
             {errors.title && (
@@ -134,7 +179,7 @@ export default function NewNeedPage() {
             <textarea
               {...register('description')}
               rows={4}
-              className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+              className="w-full px-4 py-3 border border-gray-300 rounded-lg text-gray-900 placeholder:text-gray-400 focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
               placeholder="Provide details about the need, current situation, and any specific requirements..."
             />
             {errors.description && (
@@ -203,7 +248,7 @@ export default function NewNeedPage() {
               {...register('affectedCount', { valueAsNumber: true })}
               type="number"
               min="1"
-              className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+              className="w-full px-4 py-3 border border-gray-300 rounded-lg text-gray-900 placeholder:text-gray-400 focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
               placeholder="Number of people"
             />
             {errors.affectedCount && (
@@ -220,7 +265,7 @@ export default function NewNeedPage() {
               <input
                 {...register('address')}
                 type="text"
-                className="flex-1 px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                className="flex-1 px-4 py-3 border border-gray-300 rounded-lg text-gray-900 placeholder:text-gray-400 focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 placeholder="Enter address or area"
               />
               <button
@@ -251,7 +296,7 @@ export default function NewNeedPage() {
               <input
                 {...register('reporterName')}
                 type="text"
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg text-gray-900 placeholder:text-gray-400 focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 placeholder="Your name"
               />
               {errors.reporterName && (
@@ -265,7 +310,7 @@ export default function NewNeedPage() {
               <input
                 {...register('reporterPhone')}
                 type="tel"
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg text-gray-900 placeholder:text-gray-400 focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 placeholder="+91 98765 43210"
               />
               {errors.reporterPhone && (
